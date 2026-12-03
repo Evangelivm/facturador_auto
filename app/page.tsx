@@ -49,6 +49,9 @@ const getSiguienteNumero = (invoices: any[], tipo: number, serie: string) =>
     ULTIMO_NUMERO_PREVIO[`${tipo}-${serie}`] ?? 0
   ) + 1;
 
+// Opción "Fondo Gto. (antes IGV)" oculta en el formulario; cambiar a true para volver a mostrarla.
+const MOSTRAR_FONDO_GTO_ANTES_IGV: boolean = false;
+
 // Safe ID generator
 const generateId = () => {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -1634,12 +1637,16 @@ function App() {
                              {invoice.fondo_garantia && (
                                  <Input name="fondo_garantia_monto" value={invoice.fondo_garantia_monto} onChange={handleInputChange} placeholder="Monto" className="w-24" />
                              )}
-                             <label className="flex items-center gap-1.5 text-xs ml-2">
-                                <Checkbox checked={invoice.fondo_gto_antes_igv || false} onCheckedChange={(checked) => handleCheckboxChange({ target: { name: 'fondo_gto_antes_igv', checked } } as any)} />
-                                Fondo Gto. (antes IGV)
-                             </label>
-                             {invoice.fondo_gto_antes_igv && (
-                                 <Input name="fondo_gto_antes_igv_monto" value={invoice.fondo_gto_antes_igv_monto} onChange={handleInputChange} placeholder="Monto" className="w-24" />
+                             {MOSTRAR_FONDO_GTO_ANTES_IGV && (
+                                 <>
+                                     <label className="flex items-center gap-1.5 text-xs ml-2">
+                                        <Checkbox checked={invoice.fondo_gto_antes_igv || false} onCheckedChange={(checked) => handleCheckboxChange({ target: { name: 'fondo_gto_antes_igv', checked } } as any)} />
+                                        Fondo Gto. (antes IGV)
+                                     </label>
+                                     {invoice.fondo_gto_antes_igv && (
+                                         <Input name="fondo_gto_antes_igv_monto" value={invoice.fondo_gto_antes_igv_monto} onChange={handleInputChange} placeholder="Monto" className="w-24" />
+                                     )}
+                                 </>
                              )}
                              <label className="flex items-center gap-1.5 text-xs ml-2">
                                 <Checkbox checked={invoice.orden_compra || false} onCheckedChange={(checked) => handleCheckboxChange({ target: { name: 'orden_compra', checked } } as any)} />
