@@ -33,7 +33,21 @@ import { PlusIcon, XIcon, RefreshCwIcon, FileTextIcon, Loader2Icon, ReceiptIcon,
 // Serie con la que se identifica un documento que todavía es un borrador (nunca se envía a
 // NubeFact/SUNAT así). Al emitirlo recién se le asigna la serie y el correlativo real.
 const BORRADOR_SERIE = 'BORR';
-const REAL_SERIE = 'FFF1';
+// Las facturas (tipo 1) usan la serie FFF2; el resto de comprobantes sigue en FFF1.
+const SERIE_FACTURA = 'FFF2';
+const SERIE_OTROS = 'FFF1';
+const getSerieReal = (tipo: number) => (tipo === 1 ? SERIE_FACTURA : SERIE_OTROS);
+
+// Último número ya emitido por fuera de este sistema (clave: "tipo-serie"). Sirve de piso para
+// el correlativo: la próxima factura FFF2 es la 301 aunque la BD local no tenga las anteriores.
+const ULTIMO_NUMERO_PREVIO: Record<string, number> = { [`1-${SERIE_FACTURA}`]: 300 };
+
+const getSiguienteNumero = (invoices: any[], tipo: number, serie: string) =>
+  invoices.reduce(
+    (max: number, inv: any) =>
+      inv.tipo_de_comprobante === tipo && inv.serie === serie ? Math.max(max, Number(inv.numero) || 0) : max,
+    ULTIMO_NUMERO_PREVIO[`${tipo}-${serie}`] ?? 0
+  ) + 1;
 
 // Safe ID generator
 const generateId = () => {
@@ -61,8 +75,8 @@ const initialItem: InvoiceItem = {
 const initialInvoice: InvoiceData = {
   operacion: "generar_comprobante",
   tipo_de_comprobante: 1,
-  serie: REAL_SERIE,
-  numero: 1,
+  serie: SERIE_FACTURA,
+  numero: 0,
   sunat_transaction: 1,
   cliente_tipo_de_documento: 6,
   cliente_numero_de_documento: "",
@@ -289,16 +303,11 @@ function App() {
       try {
         const invoices = await getInvoices();
         if (cancelled) return;
-        const isBorradorSerie = invoice.serie === BORRADOR_SERIE;
-        const maxNumero = invoices.reduce((max: number, inv: any) => {
-          if (isBorradorSerie) {
-            if (inv.serie !== BORRADOR_SERIE) return max;
-          } else if (inv.tipo_de_comprobante !== invoice.tipo_de_comprobante || inv.serie !== invoice.serie) {
-            return max;
-          }
-          return Math.max(max, Number(inv.numero) || 0);
-        }, 0);
-        const nextNumero = maxNumero + 1;
+        const nextNumero = invoice.serie === BORRADOR_SERIE
+          ? invoices.reduce((max: number, inv: any) => (
+              inv.serie === BORRADOR_SERIE ? Math.max(max, Number(inv.numero) || 0) : max
+            ), 0) + 1
+          : getSiguienteNumero(invoices, invoice.tipo_de_comprobante, invoice.serie);
         setInvoice(prev => (Number(prev.numero) === nextNumero ? prev : { ...prev, numero: nextNumero }));
       } catch (e) {
         console.error('No se pudo calcular el siguiente correlativo automáticamente:', e);
@@ -448,6 +457,8 @@ function App() {
     setInvoice(prev => ({
       ...prev,
       tipo_de_comprobante: val,
+      // La serie por defecto depende del tipo (no se toca un borrador ni una serie escrita a mano)
+      serie: prev.serie === getSerieReal(prev.tipo_de_comprobante) ? getSerieReal(val) : prev.serie,
       // Limpiar campos propios de Nota de Crédito/Débito si se vuelve a Factura
       documento_que_se_modifica_tipo: isNota ? (prev.documento_que_se_modifica_tipo || 1) : "",
       documento_que_se_modifica_serie: isNota ? prev.documento_que_se_modifica_serie : "",
@@ -732,7 +743,7 @@ function App() {
   };
 
   // Deja el formulario completamente en blanco para el siguiente documento, con la serie real
-  // (FFF1) y su siguiente correlativo ya calculados por defecto. Se calcula acá mismo (no se
+  // (FFF2) y su siguiente correlativo ya calculados por defecto. Se calcula acá mismo (no se
   // deja al efecto de autogeneración) porque si el tipo/serie no cambian respecto al documento
   // recién guardado, ese efecto no se dispararía y el número se quedaría pegado.
   const resetFormForNextInvoice = async () => {
@@ -742,11 +753,7 @@ function App() {
       let nextNumero = 0;
       try {
           const invoices = await getInvoices();
-          const max = invoices.reduce((acc: number, inv: any) => (
-              inv.tipo_de_comprobante === initialInvoice.tipo_de_comprobante && inv.serie === REAL_SERIE
-                  ? Math.max(acc, Number(inv.numero) || 0) : acc
-          ), 0);
-          nextNumero = max + 1;
+          nextNumero = getSiguienteNumero(invoices, initialInvoice.tipo_de_comprobante, initialInvoice.serie);
       } catch (e) {
           console.error('No se pudo calcular el siguiente correlativo:', e);
           showToast('No se pudo calcular el siguiente correlativo (revisa tu conexión). Verifica el número antes de emitir.', 'error');
@@ -802,12 +809,8 @@ function App() {
       let serieToUse = invoice.serie;
       let numeroToUse = Number(invoice.numero);
       if (serieToUse === BORRADOR_SERIE) {
-        const maxReal = existingInvoices.reduce((max: number, inv: any) => {
-          if (inv.tipo_de_comprobante !== invoice.tipo_de_comprobante || inv.serie !== REAL_SERIE) return max;
-          return Math.max(max, Number(inv.numero) || 0);
-        }, 0);
-        serieToUse = REAL_SERIE;
-        numeroToUse = maxReal + 1;
+        serieToUse = getSerieReal(invoice.tipo_de_comprobante);
+        numeroToUse = getSiguienteNumero(existingInvoices, invoice.tipo_de_comprobante, serieToUse);
       }
 
       // Verificación de duplicados: evita reenviar a NubeFact/SUNAT un mismo tipo+serie+número
@@ -969,8 +972,8 @@ function App() {
         invoice: {
             ...invoice,
             id: undefined,
-            // La pestaña nueva recalcula su propio correlativo real (FFF1) al montarse.
-            serie: REAL_SERIE,
+            // La pestaña nueva recalcula su propio correlativo real al montarse.
+            serie: getSerieReal(invoice.tipo_de_comprobante),
             numero: 0,
         },
         items,
@@ -992,7 +995,7 @@ function App() {
             return;
         }
 
-        // Un borrador no debe "reservar" el correlativo real (FFF1-N): si el documento todavía
+        // Un borrador no debe "reservar" el correlativo real (ej. FFF2-N): si el documento todavía
         // no tiene su propio número de borrador (BORR-N), se le asigna acá recién al guardarlo.
         let serieToUse = invoice.serie;
         let numeroToUse = invoice.numero;
@@ -1172,14 +1175,12 @@ function App() {
           // y el documento que modifica. El motivo lo elige el usuario.
           if (targetTipo === 3) {
               const existing = await getInvoices();
-              const maxNumero = existing.reduce((max: number, inv: any) =>
-                  (inv.tipo_de_comprobante === 3 && inv.serie === REAL_SERIE) ? Math.max(max, Number(inv.numero) || 0) : max, 0);
               setIsExistingRecord(false);
               setInvoice({
                   ...initialInvoice,
                   tipo_de_comprobante: 3,
-                  serie: REAL_SERIE,
-                  numero: maxNumero + 1,
+                  serie: getSerieReal(3),
+                  numero: getSiguienteNumero(existing, 3, getSerieReal(3)),
                   fecha_de_emision: getTodayForInput(),
                   proyecto: fullInvoice.proyecto || "",
                   linea_servicio: fullInvoice.linea_servicio || "",
@@ -1201,7 +1202,7 @@ function App() {
               ...prev,
               id: undefined,
               tipo_de_comprobante: targetTipo,
-              serie: REAL_SERIE,
+              serie: getSerieReal(targetTipo),
               numero: 0,
               estado: undefined,
               documento_que_se_modifica_tipo: "",
